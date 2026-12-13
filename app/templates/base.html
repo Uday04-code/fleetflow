@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}FleetFlow{% endblock %} — Transport Management & Billing</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-brand">
+                <div class="brand-logo">
+    <img src="{{ url_for('static', filename='images/fleetflow-logo.webp') }}" alt="FleetFlow Logo">
+</div>
+                <div class="brand-text">
+                    <span class="brand-name">FleetFlow</span>
+                    <span class="brand-sub">Transport &amp; Billing</span>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <div class="nav-section-label">Overview</div>
+                <a href="{{ url_for('pages.dashboard_page') }}" class="nav-link {% if active_page == 'dashboard' %}active{% endif %}">
+                    <span class="nav-icon">&#9635;</span>
+                    <span>Dashboard</span>
+                </a>
+
+                <div class="nav-section-label">Master Data</div>
+                <a href="{{ url_for('pages.parties_page') }}" class="nav-link {% if active_page == 'parties' %}active{% endif %}">
+                    <span class="nav-icon">&#9878;</span>
+                    <span>Party Management</span>
+                </a>
+                <a href="{{ url_for('pages.vehicles_page') }}" class="nav-link {% if active_page == 'vehicles' %}active{% endif %}">
+                    <span class="nav-icon">&#9951;</span>
+                    <span>Vehicle Management</span>
+                </a>
+
+                <div class="nav-section-label">Operations</div>
+                <a href="{{ url_for('pages.transport_new_page') }}" class="nav-link {% if active_page == 'transport_new' %}active{% endif %}">
+                    <span class="nav-icon">&#10010;</span>
+                    <span>New Transport Entry</span>
+                </a>
+                <a href="{{ url_for('pages.transport_page') }}" class="nav-link {% if active_page == 'transport' %}active{% endif %}">
+                    <span class="nav-icon">&#9776;</span>
+                    <span>Transport Records</span>
+                </a>
+
+                <div class="nav-section-label">Billing &amp; Analytics</div>
+                <a href="{{ url_for('pages.invoices_page') }}" class="nav-link {% if active_page == 'invoices' %}active{% endif %}">
+                    <span class="nav-icon">&#9993;</span>
+                    <span>Invoice Management</span>
+                </a>
+                <a href="{{ url_for('pages.reports_page') }}" class="nav-link {% if active_page == 'reports' %}active{% endif %}">
+                    <span class="nav-icon">&#9782;</span>
+                    <span>Reports &amp; Export</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="db-status-pill" id="dbStatusPill">
+                    <span class="status-dot"></span>
+                    <span id="dbStatusText">Checking DB...</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <div class="main-wrapper">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button type="button" class="menu-toggle" id="menuToggle" aria-label="Toggle Menu">&#9776;</button>
+                    <div>
+                        <h1 class="page-title">{% block page_title %}Dashboard{% endblock %}</h1>
+                        <p class="page-subtitle">{% block page_subtitle %}Transport operations &amp; automated billing{% endblock %}</p>
+                    </div>
+                </div>
+                <div class="topbar-right">
+                    <a href="{{ url_for('pages.transport_new_page') }}" class="btn btn-primary btn-sm">+ New Load Entry</a>
+                </div>
+            </header>
+
+            <main class="content-area">
+                <div id="pageAlert" class="alert-banner hidden"></div>
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <!-- Reusable Modal -->
+    <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-card" id="modalCard">
+            <div class="modal-header">
+                <h2 id="modalTitle">Modal</h2>
+                <button type="button" class="modal-close" id="modalCloseBtn" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body" id="modalBody"></div>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

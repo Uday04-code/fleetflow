@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}Party Management{% endblock %}
+{% block page_title %}Party Management{% endblock %}
+{% block page_subtitle %}Manage client companies, GSTINs, and transportation history{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Registered Parties</h2>
+        <button type="button" class="btn btn-primary btn-sm" id="addPartyBtn">+ Add Party</button>
+    </div>
+    <div class="card-body">
+        <div class="toolbar">
+            <div class="filter-group" style="flex:1; max-width:340px;">
+                <label for="partySearch">Search Party / GSTIN / Address</label>
+                <input type="search" id="partySearch" placeholder="Type to search parties...">
+            </div>
+            <button type="button" class="btn btn-secondary" id="searchPartyBtn">Search</button>
+            <button type="button" class="btn btn-secondary" id="resetPartyBtn">Reset</button>
+        </div>
+
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Party Name</th>
+                        <th>GSTIN</th>
+                        <th>Address</th>
+                        <th class="text-right">Loads</th>
+                        <th class="text-right">Total Billed</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="partiesTableBody">
+                    <tr><td colspan="7" class="empty-state">Loading parties...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let cachedParties = [];
+
+async function loadParties(search = "") {
+    clearPageAlert();
+    const tbody = document.getElementById("partiesTableBody");
+    try {
+        const qs = new URLSearchParams({ include_stats: "true" });
+        if (search.trim()) qs.set("search", search.trim());
+        cachedParties = await apiFetch(`/api/parties?${qs.toString()}`);
+
+        if (!cachedParties.length) {
+            tbody.innerHTML = `<tr><td colspan="7" class="empty-state">No parties found.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = cachedParties.map(p => `
+            <tr>
+                <td>#${p.party_id}</td>
+                <td><strong>${escapeHtml(p.party_name)}</strong></td>
+                <td>${p.gstin ? `<span class="badge badge-neutral">${escapeHtml(p.gstin)}</span>` : "—"}</td>
+                <td>${escapeHtml(p.address) || "—"}</td>
+                <td class="text-right">${p.total_loads ?? 0}</td>
+                <td class="text-right font-mono">${formatCurrency(p.total_amount ?? 0)}</td>
+                <td>
+                    <div class="action-group">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="viewParty(${p.party_id})">View</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openPartyForm(${p.party_id})">Edit</button>
+                        <button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteParty(${p.party_id})">Delete</button>
+                    </div>
+                </td>
+            </tr>
+        `).join("");
+    } catch (err) {
+        showPageAlert(`Unable to load parties: ${err.message}`, "warning");
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Failed to load parties.</td></tr>`;
+    }
+}
+
+function openPartyForm(partyId = null) {
+    const existing = partyId ? cachedParties.find(p => p.party_id === partyId) : null;
+    const html = `
+        <form id="partyModalForm">
+            <div class="form-grid">
+                <div class="form-group full-width">
+                    <label>Party Name <span class="required-mark">*</span></label>
+                    <input type="text" id="fmPartyName" required maxlength="150" value="${escapeHtml(existing?.party_name || "")}">
+                </div>
+                <div class="form-group full-width">
+                    <label>GSTIN</label>
+                    <input type="text" id="fmPartyGstin" maxlength="20" placeholder="e.g. 27AABCA1234F1Z5" value="${escapeHtml(existing?.gstin || "")}">
+                </div>
+                <div class="form-group full-width">
+                    <label>Address</label>
+                    <textarea id="fmPartyAddress" rows="3">${escapeHtml(existing?.address || "")}</textarea>
+                </div>
+            </div>
+            <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:10px;">
+                <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary">${existing ? "Update Party" : "Save Party"}</button>
+            </div>
+        </form>
+    `;
+    openModal(existing ? "Edit Party" : "Add New Party", html);
+
+    document.getElementById("partyModalForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const payload = {
+            party_name: document.getElementById("fmPartyName").value.trim(),
+            gstin: document.getElementById("fmPartyGstin").value.trim(),
+            address: document.getElementById("fmPartyAddress").value.trim(),
+        };
+        if (!payload.party_name) {
+            showToast("Party name is required.", "error");
+            return;
+        }
+        try {
+            if (existing) {
+                await apiFetch(`/api/parties/${existing.party_id}`, {
+                    method: "PUT",
+                    body: JSON.stringify(payload),
+                });
+                showToast("Party updated successfully.", "success");
+            } else {
+                await apiFetch("/api/parties", {
+                    method: "POST",
+                    body: JSON.stringify(payload),
+                });
+                showToast("Party added successfully.", "success");
+            }
+            closeModal();
+            loadParties(document.getElementById("partySearch").value);
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+}
+
+async function viewParty(partyId) {
+    try {
+        const party = await apiFetch(`/api/parties/${partyId}`);
+        const historyRows = (party.history || []).map(h => `
+            <tr>
+                <td>${escapeHtml(h.transport_date)}</td>
+                <td>${escapeHtml(h.dc_number || "—")}</td>
+                <td>${escapeHtml(h.vehicle_number)}</td>
+                <td>${escapeHtml(h.loading)} &rarr; ${escapeHtml(h.unloading)}</td>
+                <td class="text-right font-mono">${formatCurrency(h.amount)}</td>
+            </tr>
+        `).join("") || `<tr><td colspan="5" class="empty-state">No transportation history yet.</td></tr>`;
+
+        openModal(`Party Details — ${party.party_name}`, `
+            <p><strong>GSTIN:</strong> ${escapeHtml(party.gstin || "Not provided")}</p>
+            <p style="margin-bottom:14px;"><strong>Address:</strong> ${escapeHtml(party.address || "Not provided")}</p>
+            <div style="display:flex; gap:16px; margin-bottom:14px;">
+                <span class="badge badge-neutral">Total Loads: ${party.total_loads ?? 0}</span>
+                <span class="badge badge-success">Total Billed: ${formatCurrency(party.total_amount ?? 0)}</span>
+            </div>
+            <div class="table-responsive">
+                <table>
+                    <thead>
+                        <tr><th>Date</th><th>DC #</th><th>Vehicle</th><th>Route</th><th class="text-right">Amount</th></tr>
+                    </thead>
+                    <tbody>${historyRows}</tbody>
+                </table>
+            </div>
+        `);
+    } catch (err) {
+        showToast(err.message, "error");
+    }
+}
+
+async function deleteParty(partyId) {
+    if (!confirm("Delete this party? Deletion is blocked if linked transport records exist.")) return;
+    try {
+        await apiFetch(`/api/parties/${partyId}`, { method: "DELETE" });
+        showToast("Party deleted successfully.", "success");
+        loadParties(document.getElementById("partySearch").value);
+    } catch (err) {
+        showToast(err.message, "error");
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("addPartyBtn").addEventListener("click", () => openPartyForm());
+    document.getElementById("searchPartyBtn").addEventListener("click", () => {
+        loadParties(document.getElementById("partySearch").value);
+    });
+    document.getElementById("resetPartyBtn").addEventListener("click", () => {
+        document.getElementById("partySearch").value = "";
+        loadParties("");
+    });
+    loadParties();
+});
+</script>
+{% endblock %}

@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% block title %}Invoice Management{% endblock %}
+{% block page_title %}Invoice Management{% endblock %}
+{% block page_subtitle %}Generate, inspect, print, and download load invoices{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Generate Invoice for a Transport Entry</h2>
+    </div>
+    <div class="card-body">
+        <form id="generateInvoiceForm" class="toolbar" style="margin-bottom:0;">
+            <div class="filter-group" style="flex:1; min-width:260px;">
+                <label for="entrySelect">Select Transport Entry</label>
+                <select id="entrySelect" required>
+                    <option value="">Loading transport entries...</option>
+                </select>
+            </div>
+            <div class="filter-group">
+                <label for="invoiceDateInput">Invoice Date</label>
+                <input type="date" id="invoiceDateInput" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Generate / Open Invoice</button>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Generated Invoices</h2>
+    </div>
+    <div class="card-body">
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Invoice #</th>
+                        <th>Invoice Date</th>
+                        <th>Entry ID</th>
+                        <th>Party</th>
+                        <th>Vehicle</th>
+                        <th>Route</th>
+                        <th class="text-right">Total Amount</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="invoicesTableBody">
+                    <tr><td colspan="8" class="empty-state">Loading invoices...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadInvoicesAndEntries() {
+    clearPageAlert();
+    const tbody = document.getElementById("invoicesTableBody");
+    const entrySelect = document.getElementById("entrySelect");
+    try {
+        const [invoices, entries] = await Promise.all([
+            apiFetch("/api/invoices"),
+            apiFetch("/api/transport"),
+        ]);
+
+        entrySelect.innerHTML = `<option value="">-- Select Transport Entry --</option>` +
+            entries.map(e => {
+                const status = e.invoice_number ? `[Invoiced: ${e.invoice_number}]` : "[Pending]";
+                return `<option value="${e.entry_id}">#${e.entry_id} | ${e.transport_date} | ${escapeHtml(e.party_name)} | ${formatCurrency(e.amount)} ${status}</option>`;
+            }).join("");
+
+        if (!invoices.length) {
+            tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No invoices generated yet.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = invoices.map(inv => `
+            <tr>
+                <td><span class="badge badge-success">${escapeHtml(inv.invoice_number)}</span></td>
+                <td>${escapeHtml(inv.invoice_date)}</td>
+                <td>#${inv.entry_id}</td>
+                <td><strong>${escapeHtml(inv.party_name)}</strong></td>
+                <td>${escapeHtml(inv.vehicle_number)}</td>
+                <td>${escapeHtml(inv.loading)} &rarr; ${escapeHtml(inv.unloading)}</td>
+                <td class="text-right font-mono"><strong>${formatCurrency(inv.total_amount)}</strong></td>
+                <td>
+                    <div class="action-group">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="viewInvoice(${inv.invoice_id})">View</button>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="downloadInvoicePdf(${inv.invoice_id})">PDF</button>
+                    </div>
+                </td>
+            </tr>
+        `).join("");
+    } catch (err) {
+        showPageAlert(`Unable to load invoices: ${err.message}`, "warning");
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">Failed to load invoices.</td></tr>`;
+        entrySelect.innerHTML = `<option value="">Database unavailable</option>`;
+    }
+}
+
+async function viewInvoice(invoiceId) {
+    try {
+        const inv = await apiFetch(`/api/invoices/${invoiceId}`);
+        openModal(`Invoice ${inv.invoice_number}`, `
+            <div class="invoice-sheet">
+                <div class="invoice-top">
+                    <div>
+                        <h3 style="font-size:18px;">FleetFlow Logistics Pvt. Ltd.</h3>
+                        <p style="font-size:12px; color:#475569;">Transport Management &amp; Automated Billing</p>
+                    </div>
+                    <div style="text-align:right;">
+                        <strong style="font-size:16px;">${escapeHtml(inv.invoice_number)}</strong>
+                        <p style="font-size:12px; color:#475569;">Date: ${escapeHtml(inv.invoice_date)}</p>
+                    </div>
+                </div>
+                <div class="invoice-meta-grid">
+                    <div>
+                        <div style="font-size:11px; color:#64748b; text-transform:uppercase; font-weight:600;">Billed To</div>
+                        <div><strong>${escapeHtml(inv.party_name)}</strong></div>
+                        <div style="font-size:12px; color:#475569;">${escapeHtml(inv.party_address || "—")}</div>
+                        <div style="font-size:12px;">GSTIN: ${escapeHtml(inv.party_gstin || "N/A")}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:11px; color:#64748b; text-transform:uppercase; font-weight:600;">Dispatch Details</div>
+                        <div style="font-size:12px;"><strong>DC #:</strong> ${escapeHtml(inv.dc_number || "—")}</div>
+                        <div style="font-size:12px;"><strong>Transport Date:</strong> ${escapeHtml(inv.transport_date)}</div>
+                        <div style="font-size:12px;"><strong>Vehicle:</strong> ${escapeHtml(inv.vehicle_number)}</div>
+                    </div>
+                </div>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Route</th>
+                            <th class="text-right">Qty</th>
+                            <th class="text-right">Rate</th>
+                            <th class="text-right">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>${escapeHtml(inv.loading)} &rarr; ${escapeHtml(inv.unloading)}</td>
+                            <td class="text-right font-mono">${Number(inv.quantity).toFixed(2)}</td>
+                            <td class="text-right font-mono">${formatCurrency(inv.rate)}</td>
+                            <td class="text-right font-mono"><strong>${formatCurrency(inv.total_amount)}</strong></td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div style="text-align:right; margin-top:16px; font-size:16px;">
+                    <strong>Total Amount: ${formatCurrency(inv.total_amount)}</strong>
+                </div>
+            </div>
+            <div class="no-print" style="margin-top:16px; display:flex; justify-content:flex-end; gap:10px;">
+                <button type="button" class="btn btn-secondary" onclick="window.print()">Print Invoice</button>
+                <button type="button" class="btn btn-primary" onclick="downloadInvoicePdf(${inv.invoice_id})">Download PDF</button>
+            </div>
+        `);
+    } catch (err) {
+        showToast(err.message, "error");
+    }
+}
+
+async function downloadInvoicePdf(invoiceId) {
+    const url = `/api/invoices/${invoiceId}/pdf`;
+    try {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+            if (resp.status === 404) {
+                showToast("PDF export endpoint (/api/invoices/<id>/pdf) will be enabled in Phase 5.", "info");
+                return;
+            }
+            throw new Error(`PDF download failed (${resp.status})`);
+        }
+        const blob = await resp.blob();
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `invoice_${invoiceId}.pdf`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+    } catch (err) {
+        showToast(err.message, "error");
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("invoiceDateInput").valueAsDate = new Date();
+
+    document.getElementById("generateInvoiceForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const entryId = document.getElementById("entrySelect").value;
+        const invoiceDate = document.getElementById("invoiceDateInput").value;
+        if (!entryId) {
+            showToast("Please select a transport entry.", "error");
+            return;
+        }
+        try {
+            const inv = await apiFetch("/api/invoices", {
+                method: "POST",
+                body: JSON.stringify({ entry_id: Number(entryId), invoice_date: invoiceDate }),
+            });
+            showToast(
+                inv.already_exists
+                    ? `Existing invoice ${inv.invoice_number} opened.`
+                    : `Invoice ${inv.invoice_number} created!`,
+                "success"
+            );
+            await loadInvoicesAndEntries();
+            viewInvoice(inv.invoice_id);
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    loadInvoicesAndEntries();
+});
+</script>
+{% endblock %}

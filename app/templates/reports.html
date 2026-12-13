@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}Reports & Export{% endblock %}
+{% block page_title %}Reports &amp; Export{% endblock %}
+{% block page_subtitle %}Party-wise, monthly, and vehicle-wise SQL billing reports{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Report Filters &amp; Excel Export</h2>
+        <button type="button" class="btn btn-success btn-sm" id="exportExcelBtn">Export to Excel (.xlsx)</button>
+    </div>
+    <div class="card-body">
+        <div class="toolbar" style="margin-bottom:0;">
+            <div class="filter-group">
+                <label for="repPartyFilter">Party</label>
+                <select id="repPartyFilter"><option value="">All Parties</option></select>
+            </div>
+            <div class="filter-group">
+                <label for="repVehicleFilter">Vehicle</label>
+                <select id="repVehicleFilter"><option value="">All Vehicles</option></select>
+            </div>
+            <div class="filter-group">
+                <label for="repMonthFilter">Month</label>
+                <input type="month" id="repMonthFilter">
+            </div>
+            <div class="filter-group">
+                <label for="repStartDate">From Date</label>
+                <input type="date" id="repStartDate">
+            </div>
+            <div class="filter-group">
+                <label for="repEndDate">To Date</label>
+                <input type="date" id="repEndDate">
+            </div>
+            <button type="button" class="btn btn-primary" id="runReportBtn">Generate Report</button>
+            <button type="button" class="btn btn-secondary" id="resetReportBtn">Reset</button>
+        </div>
+    </div>
+</div>
+
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <div class="kpi-label">Filtered Loads</div>
+        <div class="kpi-value" id="repTotalLoads">—</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Total Transportation Amount</div>
+        <div class="kpi-value font-mono" id="repTotalAmount">—</div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Party-wise Billing Summary</h2>
+        </div>
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Party Name</th>
+                        <th class="text-right">Loads</th>
+                        <th class="text-right">Total Qty</th>
+                        <th class="text-right">Total Amount</th>
+                    </tr>
+                </thead>
+                <tbody id="partyReportBody">
+                    <tr><td colspan="4" class="empty-state">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Monthly Summary</h2>
+        </div>
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Month</th>
+                        <th class="text-right">Loads</th>
+                        <th class="text-right">Total Qty</th>
+                        <th class="text-right">Total Amount</th>
+                    </tr>
+                </thead>
+                <tbody id="monthlyReportBody">
+                    <tr><td colspan="4" class="empty-state">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Vehicle-wise Utilization &amp; Revenue</h2>
+    </div>
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th>Vehicle Number</th>
+                    <th>Type</th>
+                    <th class="text-right">Trips</th>
+                    <th class="text-right">Total Qty</th>
+                    <th class="text-right">Total Revenue</th>
+                </tr>
+            </thead>
+            <tbody id="vehicleReportBody">
+                <tr><td colspan="5" class="empty-state">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function getReportParams() {
+    const qs = new URLSearchParams();
+    const partyId = document.getElementById("repPartyFilter").value;
+    const vehicleId = document.getElementById("repVehicleFilter").value;
+    const month = document.getElementById("repMonthFilter").value;
+    const startDate = document.getElementById("repStartDate").value;
+    const endDate = document.getElementById("repEndDate").value;
+    if (partyId) qs.set("party_id", partyId);
+    if (vehicleId) qs.set("vehicle_id", vehicleId);
+    if (month) qs.set("month", month);
+    if (startDate) qs.set("start_date", startDate);
+    if (endDate) qs.set("end_date", endDate);
+    return qs;
+}
+
+async function loadReportDropdowns() {
+    try {
+        const [parties, vehicles] = await Promise.all([
+            apiFetch("/api/parties"),
+            apiFetch("/api/vehicles"),
+        ]);
+        document.getElementById("repPartyFilter").innerHTML = `<option value="">All Parties</option>` +
+            parties.map(p => `<option value="${p.party_id}">${escapeHtml(p.party_name)}</option>`).join("");
+        document.getElementById("repVehicleFilter").innerHTML = `<option value="">All Vehicles</option>` +
+            vehicles.map(v => `<option value="${v.vehicle_id}">${escapeHtml(v.vehicle_number)}</option>`).join("");
+    } catch (err) {
+        // Alert shown by loadReports
+    }
+}
+
+async function loadReports() {
+    clearPageAlert();
+    const qs = getReportParams().toString();
+    const suffix = qs ? `?${qs}` : "";
+
+    try {
+        const [partyRows, monthlyRows, vehicleRows] = await Promise.all([
+            apiFetch(`/api/reports/party-wise${suffix}`),
+            apiFetch(`/api/reports/monthly${suffix}`),
+            apiFetch(`/api/reports/vehicle-wise${suffix}`),
+        ]);
+
+        const totalLoads = monthlyRows.reduce((acc, r) => acc + (r.total_loads || 0), 0);
+        const totalAmount = monthlyRows.reduce((acc, r) => acc + (r.total_amount || 0), 0);
+        document.getElementById("repTotalLoads").textContent = totalLoads;
+        document.getElementById("repTotalAmount").textContent = formatCurrency(totalAmount);
+
+        document.getElementById("partyReportBody").innerHTML = partyRows.length
+            ? partyRows.map(r => `
+                <tr>
+                    <td><strong>${escapeHtml(r.party_name)}</strong></td>
+                    <td class="text-right">${r.total_loads}</td>
+                    <td class="text-right font-mono">${Number(r.total_quantity).toFixed(2)}</td>
+                    <td class="text-right font-mono">${formatCurrency(r.total_amount)}</td>
+                </tr>
+            `).join("")
+            : `<tr><td colspan="4" class="empty-state">No party records for selected filters.</td></tr>`;
+
+        document.getElementById("monthlyReportBody").innerHTML = monthlyRows.length
+            ? monthlyRows.map(r => `
+                <tr>
+                    <td><strong>${escapeHtml(r.month_label)}</strong></td>
+                    <td class="text-right">${r.total_loads}</td>
+                    <td class="text-right font-mono">${Number(r.total_quantity).toFixed(2)}</td>
+                    <td class="text-right font-mono">${formatCurrency(r.total_amount)}</td>
+                </tr>
+            `).join("")
+            : `<tr><td colspan="4" class="empty-state">No monthly records for selected filters.</td></tr>`;
+
+        document.getElementById("vehicleReportBody").innerHTML = vehicleRows.length
+            ? vehicleRows.map(r => `
+                <tr>
+                    <td><strong>${escapeHtml(r.vehicle_number)}</strong></td>
+                    <td>${escapeHtml(r.vehicle_type || "—")}</td>
+                    <td class="text-right">${r.total_trips}</td>
+                    <td class="text-right font-mono">${Number(r.total_quantity).toFixed(2)}</td>
+                    <td class="text-right font-mono">${formatCurrency(r.total_amount)}</td>
+                </tr>
+            `).join("")
+            : `<tr><td colspan="5" class="empty-state">No vehicle records for selected filters.</td></tr>`;
+    } catch (err) {
+        showPageAlert(`Unable to load reports from MySQL: ${err.message}`, "warning");
+    }
+}
+
+async function exportExcel() {
+    const qs = getReportParams().toString();
+    const url = `/api/reports/export-excel${qs ? `?${qs}` : ""}`;
+    try {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+            if (resp.status === 404) {
+                showToast("Excel export endpoint (/api/reports/export-excel) will be enabled in Phase 5.", "info");
+                return;
+            }
+            throw new Error(`Excel export failed (${resp.status})`);
+        }
+        const blob = await resp.blob();
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = "fleetflow_transport_report.xlsx";
+        link.click();
+        URL.revokeObjectURL(link.href);
+    } catch (err) {
+        showToast(err.message, "error");
+    }
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+    document.getElementById("runReportBtn").addEventListener("click", loadReports);
+    document.getElementById("resetReportBtn").addEventListener("click", () => {
+        document.getElementById("repPartyFilter").value = "";
+        document.getElementById("repVehicleFilter").value = "";
+        document.getElementById("repMonthFilter").value = "";
+        document.getElementById("repStartDate").value = "";
+        document.getElementById("repEndDate").value = "";
+        loadReports();
+    });
+    document.getElementById("exportExcelBtn").addEventListener("click", exportExcel);
+
+    await loadReportDropdowns();
+    loadReports();
+});
+</script>
+{% endblock %}

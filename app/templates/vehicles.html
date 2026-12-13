@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Vehicle Management{% endblock %}
+{% block page_title %}Vehicle Management{% endblock %}
+{% block page_subtitle %}Manage fleet vehicles and monitor trip utilization{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Fleet Vehicles</h2>
+        <button type="button" class="btn btn-primary btn-sm" id="addVehicleBtn">+ Add Vehicle</button>
+    </div>
+    <div class="card-body">
+        <div class="toolbar">
+            <div class="filter-group" style="flex:1; max-width:340px;">
+                <label for="vehicleSearch">Search Vehicle Number / Type</label>
+                <input type="search" id="vehicleSearch" placeholder="e.g. MH-12 or Trailer">
+            </div>
+            <button type="button" class="btn btn-secondary" id="searchVehicleBtn">Search</button>
+            <button type="button" class="btn btn-secondary" id="resetVehicleBtn">Reset</button>
+        </div>
+
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Vehicle Number</th>
+                        <th>Vehicle Type</th>
+                        <th class="text-right">Trips</th>
+                        <th class="text-right">Total Revenue</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="vehiclesTableBody">
+                    <tr><td colspan="6" class="empty-state">Loading vehicles...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let cachedVehicles = [];
+
+async function loadVehicles(search = "") {
+    clearPageAlert();
+    const tbody = document.getElementById("vehiclesTableBody");
+    try {
+        const qs = new URLSearchParams({ include_stats: "true" });
+        if (search.trim()) qs.set("search", search.trim());
+        cachedVehicles = await apiFetch(`/api/vehicles?${qs.toString()}`);
+
+        if (!cachedVehicles.length) {
+            tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No vehicles found.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = cachedVehicles.map(v => `
+            <tr>
+                <td>#${v.vehicle_id}</td>
+                <td><strong>${escapeHtml(v.vehicle_number)}</strong></td>
+                <td>${escapeHtml(v.vehicle_type) || "—"}</td>
+                <td class="text-right">${v.total_trips ?? 0}</td>
+                <td class="text-right font-mono">${formatCurrency(v.total_revenue ?? 0)}</td>
+                <td>
+                    <div class="action-group">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openVehicleForm(${v.vehicle_id})">Edit</button>
+                        <button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteVehicle(${v.vehicle_id})">Delete</button>
+                    </div>
+                </td>
+            </tr>
+        `).join("");
+    } catch (err) {
+        showPageAlert(`Unable to load vehicles: ${err.message}`, "warning");
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Failed to load vehicles.</td></tr>`;
+    }
+}
+
+function openVehicleForm(vehicleId = null) {
+    const existing = vehicleId ? cachedVehicles.find(v => v.vehicle_id === vehicleId) : null;
+    const html = `
+        <form id="vehicleModalForm">
+            <div class="form-grid">
+                <div class="form-group full-width">
+                    <label>Vehicle Number <span class="required-mark">*</span></label>
+                    <input type="text" id="fmVehicleNumber" required maxlength="20" placeholder="e.g. MH-12-TR-4521" value="${escapeHtml(existing?.vehicle_number || "")}">
+                </div>
+                <div class="form-group full-width">
+                    <label>Vehicle Type</label>
+                    <input type="text" id="fmVehicleType" maxlength="50" placeholder="e.g. 12-Wheeler Truck" value="${escapeHtml(existing?.vehicle_type || "")}">
+                </div>
+            </div>
+            <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:10px;">
+                <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary">${existing ? "Update Vehicle" : "Save Vehicle"}</button>
+            </div>
+        </form>
+    `;
+    openModal(existing ? "Edit Vehicle" : "Add New Vehicle", html);
+
+    document.getElementById("vehicleModalForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const payload = {
+            vehicle_number: document.getElementById("fmVehicleNumber").value.trim(),
+            vehicle_type: document.getElementById("fmVehicleType").value.trim(),
+        };
+        if (!payload.vehicle_number) {
+            showToast("Vehicle number is required.", "error");
+            return;
+        }
+        try {
+            if (existing) {
+                await apiFetch(`/api/vehicles/${existing.vehicle_id}`, {
+                    method: "PUT",
+                    body: JSON.stringify(payload),
+                });
+                showToast("Vehicle updated successfully.", "success");
+            } else {
+                await apiFetch("/api/vehicles", {
+                    method: "POST",
+                    body: JSON.stringify(payload),
+                });
+                showToast("Vehicle added successfully.", "success");
+            }
+            closeModal();
+            loadVehicles(document.getElementById("vehicleSearch").value);
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+}
+
+async function deleteVehicle(vehicleId) {
+    if (!confirm("Delete this vehicle? Deletion is blocked if referenced by transport records.")) return;
+    try {
+        await apiFetch(`/api/vehicles/${vehicleId}`, { method: "DELETE" });
+        showToast("Vehicle deleted successfully.", "success");
+        loadVehicles(document.getElementById("vehicleSearch").value);
+    } catch (err) {
+        showToast(err.message, "error");
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("addVehicleBtn").addEventListener("click", () => openVehicleForm());
+    document.getElementById("searchVehicleBtn").addEventListener("click", () => {
+        loadVehicles(document.getElementById("vehicleSearch").value);
+    });
+    document.getElementById("resetVehicleBtn").addEventListener("click", () => {
+        document.getElementById("vehicleSearch").value = "";
+        loadVehicles("");
+    });
+    loadVehicles();
+});
+</script>
+{% endblock %}

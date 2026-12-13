@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}New Transport Entry{% endblock %}
+{% block page_title %}New Transport Entry{% endblock %}
+{% block page_subtitle %}Record a transportation load with automatic amount calculation{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width: 860px;">
+    <div class="card-header">
+        <h2 class="card-title">Dispatch &amp; Load Details</h2>
+        <a href="{{ url_for('pages.transport_page') }}" class="btn btn-secondary btn-sm">View All Records</a>
+    </div>
+    <div class="card-body">
+        <form id="newTransportForm">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="partyId">Party Name <span class="required-mark">*</span></label>
+                    <select id="partyId" required>
+                        <option value="">Loading parties...</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="vehicleId">Vehicle Number <span class="required-mark">*</span></label>
+                    <select id="vehicleId" required>
+                        <option value="">Loading vehicles...</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="transportDate">Transportation Date <span class="required-mark">*</span></label>
+                    <input type="date" id="transportDate" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="dcNumber">DC Number</label>
+                    <input type="text" id="dcNumber" maxlength="50" placeholder="e.g. DC-2026-017">
+                </div>
+
+                <div class="form-group">
+                    <label for="loadingLocation">Loading Location <span class="required-mark">*</span></label>
+                    <input type="text" id="loadingLocation" required maxlength="150" placeholder="Origin city / plant">
+                </div>
+
+                <div class="form-group">
+                    <label for="unloadingLocation">Unloading Location <span class="required-mark">*</span></label>
+                    <input type="text" id="unloadingLocation" required maxlength="150" placeholder="Destination site / hub">
+                </div>
+
+                <div class="form-group">
+                    <label for="quantity">Quantity <span class="required-mark">*</span></label>
+                    <input type="number" id="quantity" required min="0" step="0.01" placeholder="e.g. 10.00">
+                </div>
+
+                <div class="form-group">
+                    <label for="rate">Rate (INR) <span class="required-mark">*</span></label>
+                    <input type="number" id="rate" required min="0" step="0.01" placeholder="e.g. 500.00">
+                </div>
+            </div>
+
+            <div class="amount-preview-box">
+                <span class="amount-preview-label">Calculated Amount (Quantity &times; Rate)</span>
+                <span class="amount-preview-value font-mono" id="calculatedAmountPreview">&#8377;0.00</span>
+            </div>
+
+            <div style="display:flex; justify-content:flex-end; gap:10px;">
+                <button type="reset" class="btn btn-secondary" id="resetEntryBtn">Clear</button>
+                <button type="submit" class="btn btn-primary" id="saveEntryBtn">Save Transport Entry</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function updateAmountPreview() {
+    const qty = parseFloat(document.getElementById("quantity").value);
+    const rate = parseFloat(document.getElementById("rate").value);
+    const preview = document.getElementById("calculatedAmountPreview");
+    if (!isNaN(qty) && !isNaN(rate) && qty >= 0 && rate >= 0) {
+        preview.textContent = formatCurrency(qty * rate);
+    } else {
+        preview.textContent = formatCurrency(0);
+    }
+}
+
+async function populateDropdowns() {
+    clearPageAlert();
+    const partySelect = document.getElementById("partyId");
+    const vehicleSelect = document.getElementById("vehicleId");
+    try {
+        const [parties, vehicles] = await Promise.all([
+            apiFetch("/api/parties"),
+            apiFetch("/api/vehicles"),
+        ]);
+        partySelect.innerHTML = `<option value="">-- Select Party --</option>` +
+            parties.map(p => `<option value="${p.party_id}">${escapeHtml(p.party_name)}</option>`).join("");
+        vehicleSelect.innerHTML = `<option value="">-- Select Vehicle --</option>` +
+            vehicles.map(v => `<option value="${v.vehicle_id}">${escapeHtml(v.vehicle_number)} (${escapeHtml(v.vehicle_type || "Standard")})</option>`).join("");
+    } catch (err) {
+        showPageAlert(`Unable to load parties/vehicles from MySQL: ${err.message}`, "warning");
+        partySelect.innerHTML = `<option value="">Database unavailable</option>`;
+        vehicleSelect.innerHTML = `<option value="">Database unavailable</option>`;
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("transportDate").valueAsDate = new Date();
+    document.getElementById("quantity").addEventListener("input", updateAmountPreview);
+    document.getElementById("rate").addEventListener("input", updateAmountPreview);
+    document.getElementById("resetEntryBtn").addEventListener("click", () => {
+        setTimeout(updateAmountPreview, 0);
+    });
+
+    document.getElementById("newTransportForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const qty = Number(document.getElementById("quantity").value);
+        const rate = Number(document.getElementById("rate").value);
+        if (qty < 0 || rate < 0) {
+            showToast("Quantity and rate cannot be negative.", "error");
+            return;
+        }
+
+        const payload = {
+            party_id: document.getElementById("partyId").value,
+            vehicle_id: document.getElementById("vehicleId").value,
+            transport_date: document.getElementById("transportDate").value,
+            dc_number: document.getElementById("dcNumber").value.trim(),
+            loading: document.getElementById("loadingLocation").value.trim(),
+            unloading: document.getElementById("unloadingLocation").value.trim(),
+            quantity: qty,
+            rate: rate,
+        };
+
+        const btn = document.getElementById("saveEntryBtn");
+        btn.disabled = true;
+        try {
+            await apiFetch("/api/transport", {
+                method: "POST",
+                body: JSON.stringify(payload),
+            });
+            showToast("Transport entry saved successfully!", "success");
+            document.getElementById("newTransportForm").reset();
+            document.getElementById("transportDate").valueAsDate = new Date();
+            updateAmountPreview();
+        } catch (err) {
+            showToast(err.message, "error");
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    populateDropdowns();
+});
+</script>
+{% endblock %}

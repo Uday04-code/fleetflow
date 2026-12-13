@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+{% block page_subtitle %}Real-time transport operations &amp; billing overview{% endblock %}
+
+{% block content %}
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <div class="kpi-label">Total Parties</div>
+        <div class="kpi-value" id="kpiParties">—</div>
+        <div class="kpi-meta">Registered clients</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Total Vehicles</div>
+        <div class="kpi-value" id="kpiVehicles">—</div>
+        <div class="kpi-meta">Active fleet units</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Total Transport Entries</div>
+        <div class="kpi-value" id="kpiLoads">—</div>
+        <div class="kpi-meta">Recorded dispatches</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Total Invoices</div>
+        <div class="kpi-value" id="kpiInvoices">—</div>
+        <div class="kpi-meta">Generated bills</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Total Transport Amount</div>
+        <div class="kpi-value font-mono" id="kpiAmount">—</div>
+        <div class="kpi-meta">Cumulative billing value</div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Monthly Transportation Revenue</h2>
+        </div>
+        <div class="card-body">
+            <div class="chart-container">
+                <canvas id="monthlyChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Top Parties by Billing</h2>
+        </div>
+        <div class="card-body">
+            <div class="chart-container">
+                <canvas id="partyChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Recent Transport Entries</h2>
+            <a href="{{ url_for('pages.transport_page') }}" class="btn btn-secondary btn-sm">View All</a>
+        </div>
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Party</th>
+                        <th>Vehicle</th>
+                        <th>Route</th>
+                        <th class="text-right">Amount</th>
+                    </tr>
+                </thead>
+                <tbody id="recentEntriesBody">
+                    <tr><td colspan="5" class="empty-state">Loading recent entries...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Recent Invoices</h2>
+            <a href="{{ url_for('pages.invoices_page') }}" class="btn btn-secondary btn-sm">View All</a>
+        </div>
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Invoice #</th>
+                        <th>Date</th>
+                        <th>Party</th>
+                        <th class="text-right">Total</th>
+                    </tr>
+                </thead>
+                <tbody id="recentInvoicesBody">
+                    <tr><td colspan="4" class="empty-state">Loading recent invoices...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let monthlyChartInstance = null;
+let partyChartInstance = null;
+
+async function loadDashboard() {
+    clearPageAlert();
+    try {
+        const [dash, invoices] = await Promise.all([
+            apiFetch("/api/dashboard"),
+            apiFetch("/api/invoices"),
+        ]);
+
+        const kpis = dash.kpis || {};
+        document.getElementById("kpiParties").textContent = kpis.total_parties ?? 0;
+        document.getElementById("kpiVehicles").textContent = kpis.total_vehicles ?? 0;
+        document.getElementById("kpiLoads").textContent = kpis.total_loads ?? 0;
+        document.getElementById("kpiInvoices").textContent = kpis.total_invoices ?? 0;
+        document.getElementById("kpiAmount").textContent = formatCurrency(kpis.total_amount ?? 0);
+
+        renderMonthlyChart(dash.monthly_summary || []);
+        renderPartyChart(dash.party_summary || []);
+        renderRecentEntries(dash.recent_entries || []);
+        renderRecentInvoices((invoices || []).slice(0, 6));
+    } catch (err) {
+        showPageAlert(
+            `Unable to load dashboard data from MySQL (${err.message}). Please ensure MySQL is running and configured in .env.`,
+            "warning"
+        );
+        document.getElementById("recentEntriesBody").innerHTML =
+            `<tr><td colspan="5" class="empty-state">Database unavailable.</td></tr>`;
+        document.getElementById("recentInvoicesBody").innerHTML =
+            `<tr><td colspan="4" class="empty-state">Database unavailable.</td></tr>`;
+    }
+}
+
+function renderMonthlyChart(rows) {
+    const ctx = document.getElementById("monthlyChart");
+    if (!ctx) return;
+    if (monthlyChartInstance) monthlyChartInstance.destroy();
+
+    monthlyChartInstance = new Chart(ctx, {
+        type: "bar",
+        data: {
+            labels: rows.map(r => r.month_label),
+            datasets: [{
+                label: "Amount (INR)",
+                data: rows.map(r => r.total_amount),
+                backgroundColor: "#2563eb",
+                borderRadius: 6,
+            }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+                y: { beginAtZero: true }
+            }
+        }
+    });
+}
+
+function renderPartyChart(rows) {
+    const ctx = document.getElementById("partyChart");
+    if (!ctx) return;
+    if (partyChartInstance) partyChartInstance.destroy();
+
+    partyChartInstance = new Chart(ctx, {
+        type: "doughnut",
+        data: {
+            labels: rows.map(r => r.party_name),
+            datasets: [{
+                data: rows.map(r => r.total_amount),
+                backgroundColor: ["#2563eb", "#059669", "#d97706", "#7c3aed", "#0891b2", "#dc2626"],
+            }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "bottom" } }
+        }
+    });
+}
+
+function renderRecentEntries(entries) {
+    const tbody = document.getElementById("recentEntriesBody");
+    if (!entries.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No transport entries found.</td></tr>`;
+        return;
+    }
+    tbody.innerHTML = entries.map(e => `
+        <tr>
+            <td>${escapeHtml(e.transport_date)}</td>
+            <td>${escapeHtml(e.party_name)}</td>
+            <td>${escapeHtml(e.vehicle_number)}</td>
+            <td>${escapeHtml(e.loading)} &rarr; ${escapeHtml(e.unloading)}</td>
+            <td class="text-right font-mono">${formatCurrency(e.amount)}</td>
+        </tr>
+    `).join("");
+}
+
+function renderRecentInvoices(invoices) {
+    const tbody = document.getElementById("recentInvoicesBody");
+    if (!invoices.length) {
+        tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No invoices generated yet.</td></tr>`;
+        return;
+    }
+    tbody.innerHTML = invoices.map(inv => `
+        <tr>
+            <td><span class="badge badge-success">${escapeHtml(inv.invoice_number)}</span></td>
+            <td>${escapeHtml(inv.invoice_date)}</td>
+            <td>${escapeHtml(inv.party_name)}</td>
+            <td class="text-right font-mono">${formatCurrency(inv.total_amount)}</td>
+        </tr>
+    `).join("");
+}
+
+document.addEventListener("DOMContentLoaded", loadDashboard);
+</script>
+{% endblock %}
